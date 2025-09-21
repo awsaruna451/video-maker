@@ -148,6 +148,17 @@ class VoiceYouTubeShortsRequest(BaseModel):
     slow_speech: bool = Field(False, description="Whether to speak slowly")
     max_duration: float = Field(60.0, ge=1.0, le=60.0, description="Maximum video duration in seconds (YouTube Shorts limit)")
 
+class VoiceYouTubeLongRequest(BaseModel):
+    image_paths: List[str] = Field(..., description="List of image paths or URLs")
+    transcript: str = Field(..., description="Text transcript for voice narration")
+    video_type: str = Field("zoom_in", description="Video type: zoom_in, slideshow, ken_burns, static")
+    duration_per_image: float = Field(3.0, ge=0.5, le=300.0, description="Duration per image in seconds (can be adjusted to match audio, max 300s for YouTube Long)")
+    fps: int = Field(30, ge=15, le=60, description="Frames per second")
+    voice_type: str = Field("gtts", description="Voice type: gtts, pyttsx3")
+    language: str = Field("en", description="Language code (en, es, fr, de, etc.)")
+    slow_speech: bool = Field(False, description="Whether to speak slowly")
+    max_duration: float = Field(300.0, ge=1.0, le=300.0, description="Maximum video duration in seconds (YouTube Long format limit)")
+
 class VideoCombinationRequest(BaseModel):
     video_sequence: Dict[str, str] = Field(..., description="Dictionary with sequence order as key and video ID as value (e.g., {'1': 'video-id-1', '2': 'video-id-2'})")
     transition_duration: float = Field(0.5, ge=0.0, le=2.0, description="Duration of transition between videos in seconds")

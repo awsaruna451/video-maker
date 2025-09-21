@@ -9,6 +9,7 @@ from typing import List, Optional, Tuple, Dict
 import logging
 import math
 import random
+import time
 try:
     from moviepy.editor import *
     MOVIEPY_AVAILABLE = True
@@ -884,6 +885,117 @@ class VideoService:
         logger.info(f"⏱️  Total duration: {final_duration:.1f} seconds")
         logger.info(f"📱 Format: {target_width}x{target_height} (YouTube Shorts ready!)")
     
+    def create_youtube_long_video(self, image_paths: List[str], output_video: str, 
+                                 video_type: str = "zoom_in", duration_per_image: float = 3.0, 
+                                 fps: int = 30, max_duration: float = 300.0):
+        """
+        Create YouTube Long format video (16:9 aspect ratio, horizontal)
+        """
+        if not image_paths:
+            raise ValueError("No images provided")
+        
+        logger.info(f"📺 Starting YouTube Long video creation...")
+        logger.info(f"📊 Parameters: video_type={video_type}, fps={fps}, duration_per_image={duration_per_image}")
+        logger.info(f"📐 Format: {LONG_VIDEO_WIDTH}x{LONG_VIDEO_HEIGHT} (16:9 aspect ratio)")
+        
+        # Calculate total duration and adjust if needed
+        total_duration = len(image_paths) * duration_per_image
+        if total_duration > max_duration:
+            duration_per_image = max_duration / len(image_paths)
+            logger.info(f"⏱️  Adjusted duration per image to {duration_per_image:.1f}s to fit {max_duration}s limit")
+        
+        processed_paths = self.process_image_paths(image_paths)
+        if not processed_paths:
+            raise ValueError("No valid images found")
+        
+        # Use YouTube Long dimensions
+        target_width, target_height = LONG_VIDEO_WIDTH, LONG_VIDEO_HEIGHT
+        fourcc = cv2.VideoWriter_fourcc(*'mp4v')
+        video_writer = cv2.VideoWriter(output_video, fourcc, fps, (target_width, target_height))
+        
+        frames_per_image = int(duration_per_image * fps)
+        total_frames = len(processed_paths) * frames_per_image
+        
+        logger.info(f"🎯 Video specs: {target_width}x{target_height}, {total_frames} total frames")
+        logger.info(f"📁 Processing {len(processed_paths)} images for horizontal format...")
+        
+        current_frame = 0
+        
+        for i, img_path in enumerate(processed_paths):
+            logger.info(f"🖼️  Processing image {i + 1}/{len(processed_paths)}: {os.path.basename(img_path)}")
+            
+            img = cv2.imread(img_path)
+            if img is None:
+                logger.error(f"❌ Could not read image: {img_path}")
+                raise ValueError(f"Failed to read image: {img_path}")
+            
+            # Resize image for horizontal format with proper aspect ratio
+            img_resized = self.resize_for_horizontal_video(img, target_width, target_height)
+            
+            if video_type == "zoom_in":
+                # Create zoom in effect for horizontal video
+                self._create_horizontal_zoom_effect(video_writer, img_resized, frames_per_image, "zoom_in", current_frame, total_frames, i + 1, len(processed_paths))
+            elif video_type == "slideshow":
+                # Create slideshow for horizontal video
+                self._create_horizontal_slideshow(video_writer, img_resized, frames_per_image, current_frame, total_frames, i + 1, len(processed_paths))
+            elif video_type == "ken_burns":
+                # Create Ken Burns effect for horizontal video
+                self._create_horizontal_ken_burns(video_writer, img_resized, frames_per_image, current_frame, total_frames, i + 1, len(processed_paths))
+            else:
+                # Default to static display
+                self._create_horizontal_static(video_writer, img_resized, frames_per_image, current_frame, total_frames, i + 1, len(processed_paths))
+            
+            current_frame += frames_per_image
+            logger.info(f"✅ Completed image {i + 1}/{len(processed_paths)}")
+        
+        video_writer.release()
+        cv2.destroyAllWindows()
+        
+        # Get file size
+        file_size = os.path.getsize(output_video) / (1024 * 1024)  # MB
+        final_duration = len(processed_paths) * duration_per_image
+        
+        logger.info(f"🎉 YouTube Long video creation completed!")
+        logger.info(f"💾 Video saved: {output_video}")
+        logger.info(f"📏 File size: {file_size:.2f} MB")
+        logger.info(f"⏱️  Total duration: {final_duration:.1f} seconds")
+        logger.info(f"📺 Format: {target_width}x{target_height} (YouTube Long ready!)")
+    
+    def resize_for_horizontal_video(self, image, target_width: int, target_height: int):
+        """
+        Resize image for horizontal video format (16:9 aspect ratio)
+        """
+        h, w = image.shape[:2]
+        
+        # Calculate scale to fit width (since we want horizontal format)
+        scale = target_width / w
+        new_w = target_width
+        new_h = int(h * scale)
+        
+        # Resize image
+        resized = cv2.resize(image, (new_w, new_h))
+        
+        # If height is less than target, pad with black bars
+        if new_h < target_height:
+            pad_height = target_height - new_h
+            top_pad = pad_height // 2
+            bottom_pad = pad_height - top_pad
+            
+            # Create black padding
+            padded = cv2.copyMakeBorder(
+                resized, top_pad, bottom_pad, 0, 0, 
+                cv2.BORDER_CONSTANT, value=[0, 0, 0]
+            )
+            return padded
+        
+        # If height is more than target, crop from center
+        elif new_h > target_height:
+            start_y = (new_h - target_height) // 2
+            cropped = resized[start_y:start_y + target_height, :]
+            return cropped
+        
+        return resized
+    
     def resize_for_vertical_video(self, image, target_width: int, target_height: int):
         """
         Resize image for vertical video format (9:16 aspect ratio)
@@ -1014,6 +1126,107 @@ class VideoService:
     def _create_vertical_static(self, video_writer, img, frames_per_image, current_frame, total_frames, img_num, total_images):
         """Create static display for vertical video"""
         logger.info(f"📷 Creating {frames_per_image} frames for static display...")
+        
+        for frame in range(frames_per_image):
+            video_writer.write(img)
+            
+            if frame % max(1, frames_per_image // 4) == 0:
+                frame_progress = (frame / frames_per_image) * 100
+                overall_progress = ((current_frame + frame) / total_frames) * 100
+                logger.info(f"📈 Image {img_num} progress: {frame_progress:.1f}% | Overall: {overall_progress:.1f}%")
+    
+    def _create_horizontal_zoom_effect(self, video_writer, img, frames_per_image, zoom_type, current_frame, total_frames, img_num, total_images):
+        """Create zoom effect for horizontal video"""
+        h, w = img.shape[:2]
+        scale_factor = 1.3  # Start with larger scale for horizontal
+        new_w, new_h = int(w * scale_factor), int(h * scale_factor)
+        img_resized = cv2.resize(img, (new_w, new_h))
+        
+        center_x, center_y = new_w // 2, new_h // 2
+        target_width, target_height = LONG_VIDEO_WIDTH, LONG_VIDEO_HEIGHT
+        
+        logger.info(f"🔍 Creating {frames_per_image} frames for horizontal zoom effect...")
+        
+        for frame in range(frames_per_image):
+            progress = frame / frames_per_image
+            
+            if zoom_type == "zoom_in":
+                current_scale = scale_factor - (0.3 * progress)
+            else:
+                current_scale = 1.0 + (0.3 * progress)
+            
+            current_w = int(target_width * current_scale)
+            current_h = int(target_height * current_scale)
+            
+            current_w = min(current_w, new_w)
+            current_h = min(current_h, new_h)
+            
+            x1 = max(0, center_x - current_w // 2)
+            y1 = max(0, center_y - current_h // 2)
+            x2 = min(new_w, x1 + current_w)
+            y2 = min(new_h, y1 + current_h)
+            
+            cropped = img_resized[y1:y2, x1:x2]
+            final_frame = cv2.resize(cropped, (target_width, target_height))
+            
+            video_writer.write(final_frame)
+            
+            if frame % max(1, frames_per_image // 10) == 0:
+                frame_progress = (frame / frames_per_image) * 100
+                overall_progress = ((current_frame + frame) / total_frames) * 100
+                logger.info(f"📈 Image {img_num} progress: {frame_progress:.1f}% | Overall: {overall_progress:.1f}%")
+    
+    def _create_horizontal_slideshow(self, video_writer, img, frames_per_image, current_frame, total_frames, img_num, total_images):
+        """Create slideshow for horizontal video"""
+        logger.info(f"🎞️  Creating {frames_per_image} frames for horizontal slideshow...")
+        
+        for frame in range(frames_per_image):
+            video_writer.write(img)
+            
+            if frame % max(1, frames_per_image // 4) == 0:
+                frame_progress = (frame / frames_per_image) * 100
+                overall_progress = ((current_frame + frame) / total_frames) * 100
+                logger.info(f"📈 Image {img_num} progress: {frame_progress:.1f}% | Overall: {overall_progress:.1f}%")
+    
+    def _create_horizontal_ken_burns(self, video_writer, img, frames_per_image, current_frame, total_frames, img_num, total_images):
+        """Create Ken Burns effect for horizontal video"""
+        h, w = img.shape[:2]
+        scale_factor = 1.2
+        new_w, new_h = int(w * scale_factor), int(h * scale_factor)
+        img_resized = cv2.resize(img, (new_w, new_h))
+        
+        target_width, target_height = LONG_VIDEO_WIDTH, LONG_VIDEO_HEIGHT
+        
+        # Random start and end positions for panning
+        start_x = random.randint(0, max(1, new_w - target_width))
+        start_y = random.randint(0, max(1, new_h - target_height))
+        end_x = random.randint(0, max(1, new_w - target_width))
+        end_y = random.randint(0, max(1, new_h - target_height))
+        
+        logger.info(f"🎬 Creating {frames_per_image} frames for horizontal Ken Burns effect...")
+        
+        for frame in range(frames_per_image):
+            progress = frame / frames_per_image
+            
+            # Interpolate position
+            current_x = int(start_x + (end_x - start_x) * progress)
+            current_y = int(start_y + (end_y - start_y) * progress)
+            
+            # Ensure bounds
+            current_x = max(0, min(current_x, new_w - target_width))
+            current_y = max(0, min(current_y, new_h - target_height))
+            
+            cropped = img_resized[current_y:current_y + target_height, current_x:current_x + target_width]
+            video_writer.write(cropped)
+            
+            if frame % max(1, frames_per_image // 4) == 0:
+                frame_progress = (frame / frames_per_image) * 100
+                overall_progress = ((current_frame + frame) / total_frames) * 100
+                logger.info(f"📈 Image {img_num} progress: {frame_progress:.1f}% | Overall: {overall_progress:.1f}%")
+    
+    def _create_horizontal_static(self, video_writer, img, frames_per_image, current_frame, total_frames, img_num, total_images):
+        """Create static display for horizontal video"""
+        logger.info(f"📷 Creating {frames_per_image} frames for horizontal static display...")
         
         for frame in range(frames_per_image):
             video_writer.write(img)
@@ -1217,6 +1430,115 @@ class VideoService:
         logger.info(f"📱 Format: {SHORTS_VIDEO_WIDTH}x{SHORTS_VIDEO_HEIGHT} (YouTube Shorts ready!)")
         logger.info(f"🎤 Voice: {voice_type} ({language})")
     
+    def create_voice_youtube_long(self, image_paths: List[str], transcript: str, output_video: str,
+                                 video_type: str = "zoom_in", duration_per_image: float = 3.0,
+                                 fps: int = 30, voice_type: str = "gtts", language: str = "en",
+                                 slow_speech: bool = False, max_duration: float = 300.0):
+        """
+        Create YouTube Long format video with voice narration
+        """
+        if not image_paths:
+            raise ValueError("No images provided")
+        
+        if not transcript.strip():
+            raise ValueError("Transcript cannot be empty")
+        
+        logger.info(f"📺 Starting voice YouTube Long creation...")
+        logger.info(f"📊 Parameters: video_type={video_type}, fps={fps}, duration_per_image={duration_per_image}")
+        logger.info(f"🗣️  Voice: {voice_type}, Language: {language}, Slow: {slow_speech}")
+        logger.info(f"📐 Format: {LONG_VIDEO_WIDTH}x{LONG_VIDEO_HEIGHT} (16:9 aspect ratio)")
+        logger.info(f"📝 Transcript length: {len(transcript)} characters")
+        
+        # Generate voice audio
+        audio_filename = f"voice_long_{hash(transcript)}.mp3"
+        audio_path = str(self.temp_dir / audio_filename)
+        
+        logger.info(f"🎵 Generating voice audio...")
+        self.voice_service.text_to_speech(
+            transcript, audio_path, voice_type, language, slow_speech
+        )
+        
+        # Get audio duration
+        audio_duration = self.voice_service.get_audio_duration(audio_path)
+        logger.info(f"⏱️  Audio duration: {audio_duration:.1f} seconds")
+        
+        # Use audio duration as the maximum duration (prioritize audio over max_duration parameter)
+        effective_max_duration = min(audio_duration, max_duration)
+        logger.info(f"🎯 Using effective max duration: {effective_max_duration:.1f} seconds (audio: {audio_duration:.1f}s, limit: {max_duration}s)")
+        
+        # Only truncate if audio exceeds the platform limit (300s for YouTube Long)
+        if audio_duration > max_duration:
+            logger.warning(f"⚠️  Audio duration ({audio_duration:.1f}s) exceeds YouTube Long limit ({max_duration}s)")
+            logger.info(f"📝 Truncating transcript to fit platform limit")
+            
+            # Truncate transcript intelligently (at sentence boundaries)
+            truncated_ratio = max_duration / audio_duration
+            target_length = int(len(transcript) * truncated_ratio)
+            
+            # Find the last complete sentence within the target length
+            truncated_text = transcript[:target_length]
+            last_period = truncated_text.rfind('.')
+            last_exclamation = truncated_text.rfind('!')
+            last_question = truncated_text.rfind('?')
+            
+            # Use the last sentence ending found
+            last_sentence_end = max(last_period, last_exclamation, last_question)
+            if last_sentence_end > target_length * 0.7:  # If we can keep at least 70% of target
+                truncated_text = transcript[:last_sentence_end + 1]
+            else:
+                # Fall back to word boundary
+                last_space = truncated_text.rfind(' ')
+                if last_space > target_length * 0.8:
+                    truncated_text = transcript[:last_space]
+            
+            logger.info(f"📝 Original: {len(transcript)} chars, Truncated: {len(truncated_text)} chars")
+            
+            # Regenerate audio with truncated text
+            self.voice_service.text_to_speech(
+                truncated_text, audio_path, voice_type, language, slow_speech
+            )
+            audio_duration = self.voice_service.get_audio_duration(audio_path)
+            logger.info(f"⏱️  New audio duration: {audio_duration:.1f} seconds")
+        
+        # Always use audio duration as the final duration
+        final_duration = audio_duration
+        logger.info(f"🎯 Final video duration will be: {final_duration:.1f} seconds (matching audio)")
+        
+        # Adjust video duration to match audio
+        total_video_duration = len(image_paths) * duration_per_image
+        if abs(total_video_duration - audio_duration) > 1.0:  # If difference > 1 second
+            duration_per_image = audio_duration / len(image_paths)
+            logger.info(f"⏱️  Adjusted duration per image to {duration_per_image:.1f}s to match audio")
+        
+        # Create YouTube Long video without audio first
+        temp_video_path = str(self.temp_dir / f"temp_long_{hash(transcript)}.mp4")
+        
+        self.create_youtube_long_video(
+            image_paths, temp_video_path, video_type, duration_per_image, fps, max_duration
+        )
+        
+        # Combine video with audio
+        logger.info(f"🎵 Combining YouTube Long with voice audio...")
+        self._combine_video_audio(temp_video_path, audio_path, output_video, expected_audio_duration=audio_duration)
+        
+        # Cleanup temporary files
+        try:
+            os.remove(temp_video_path)
+            os.remove(audio_path)
+            logger.info("🧹 Cleaned up temporary files")
+        except Exception as e:
+            logger.warning(f"⚠️  Error cleaning up temp files: {str(e)}")
+        
+        # Get file size
+        file_size = os.path.getsize(output_video) / (1024 * 1024)  # MB
+        
+        logger.info(f"🎉 Voice YouTube Long creation completed!")
+        logger.info(f"💾 Video saved: {output_video}")
+        logger.info(f"📏 File size: {file_size:.2f} MB")
+        logger.info(f"⏱️  Total duration: {audio_duration:.1f} seconds")
+        logger.info(f"📺 Format: {LONG_VIDEO_WIDTH}x{LONG_VIDEO_HEIGHT} (YouTube Long ready!)")
+        logger.info(f"🎤 Voice: {voice_type} ({language})")
+    
     def _combine_video_audio(self, video_path: str, audio_path: str, output_path: str, expected_audio_duration: float = None):
         """
         Combine video with audio using moviepy
@@ -1336,6 +1658,11 @@ class VideoService:
                 if not video_path:
                     raise FileNotFoundError(f"Video file not found for ID: {video_id}")
                 
+                # Wait for video file to be completely written (prevents race conditions)
+                logger.info(f"⏳ Waiting for video file to be ready: {video_id}")
+                if not self._wait_for_video_file_ready(video_path):
+                    raise RuntimeError(f"Video file not ready for reading: {video_id}")
+                
                 # Load video clip
                 clip = VideoFileClip(video_path)
                 video_clips.append(clip)
@@ -1418,6 +1745,7 @@ class VideoService:
             f"{video_id}.mp4",
             f"{video_id}_voice.mp4",
             f"{video_id}_voice_shorts.mp4",
+            f"{video_id}_voice_long.mp4",
             f"{video_id}_shorts.mp4"
         ]
         
@@ -1428,3 +1756,49 @@ class VideoService:
                 return str(video_path)
         
         return None
+
+    def _wait_for_video_file_ready(self, video_path: str, max_wait_time: int = 30) -> bool:
+        """
+        Wait for a video file to be completely written and ready for reading
+        This prevents race conditions when MoviePy is still writing the file
+        """
+        start_time = time.time()
+        last_size = 0
+        stable_count = 0
+        
+        while time.time() - start_time < max_wait_time:
+            try:
+                if not os.path.exists(video_path):
+                    time.sleep(0.5)
+                    continue
+                
+                current_size = os.path.getsize(video_path)
+                
+                # If file size is stable for 3 consecutive checks, consider it ready
+                if current_size == last_size and current_size > 0:
+                    stable_count += 1
+                    if stable_count >= 3:
+                        # Additional check: try to read the file with MoviePy
+                        try:
+                            from moviepy.editor import VideoFileClip
+                            test_clip = VideoFileClip(video_path)
+                            duration = test_clip.duration
+                            test_clip.close()
+                            if duration > 0:
+                                logger.info(f"✅ Video file ready: {video_path} ({current_size} bytes, {duration:.2f}s)")
+                                return True
+                        except Exception as e:
+                            logger.debug(f"Video file not ready yet: {e}")
+                            stable_count = 0
+                else:
+                    stable_count = 0
+                
+                last_size = current_size
+                time.sleep(0.5)
+                
+            except Exception as e:
+                logger.debug(f"Error checking video file: {e}")
+                time.sleep(0.5)
+        
+        logger.warning(f"⚠️  Video file not ready after {max_wait_time}s: {video_path}")
+        return False

@@ -28,6 +28,12 @@ SHORTS_VIDEO_HEIGHT = 1920
 SHORTS_MAX_DURATION = 60.0  # YouTube Shorts max duration
 SHORTS_DEFAULT_DURATION_PER_IMAGE = 3.0  # Longer per image for shorts
 
+# YouTube Long Settings (16:9 aspect ratio)
+LONG_VIDEO_WIDTH = 1920
+LONG_VIDEO_HEIGHT = 1080
+LONG_MAX_DURATION = 300.0  # YouTube Long max duration (5 minutes)
+LONG_DEFAULT_DURATION_PER_IMAGE = 3.0  # Default per image for long videos
+
 # File Paths
 OUTPUT_DIR = BASE_DIR / "static" / "videos"
 TEMP_DIR = BASE_DIR / "temp"

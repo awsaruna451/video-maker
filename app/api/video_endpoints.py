@@ -5,12 +5,13 @@ from fastapi import APIRouter, HTTPException, BackgroundTasks
 from typing import List, Dict
 import uuid
 import os
+import asyncio
 from datetime import datetime
 
 from app.models.schemas import (
     VideoRequest, VideoResponse, VideoStatus, 
     AdvancedVideoRequest, TextOverlay, YouTubeShortsRequest,
-    VoiceVideoRequest, VoiceYouTubeShortsRequest, VideoCombinationRequest
+    VoiceVideoRequest, VoiceYouTubeShortsRequest, VoiceYouTubeLongRequest, VideoCombinationRequest
 )
 from app.services.video_service import VideoService
 from app.core.config import OUTPUT_DIR
@@ -58,7 +59,9 @@ async def get_video_status(video_id: str):
         f"{video_id}_advanced_transitions.mp4",
         f"{video_id}_voice.mp4",
         f"{video_id}_voice_shorts.mp4",
-        f"{video_id}_shorts.mp4"
+        f"{video_id}_voice_long.mp4",
+        f"{video_id}_shorts.mp4",
+        f"{video_id}_combined.mp4"
     ]
     
     # Check if video file exists
@@ -409,7 +412,8 @@ async def create_voice_video(request: VoiceVideoRequest, background_tasks: Backg
         
         # Add background task for video creation
         background_tasks.add_task(
-            video_service.create_voice_video,
+            _create_voice_video_task,
+            video_id,
             request.image_paths,
             request.transcript,
             output_path,
@@ -445,7 +449,8 @@ async def create_voice_youtube_shorts(request: VoiceYouTubeShortsRequest, backgr
         
         # Add background task for video creation
         background_tasks.add_task(
-            video_service.create_voice_youtube_shorts,
+            _create_voice_youtube_shorts_task,
+            video_id,
             request.image_paths,
             request.transcript,
             output_path,
@@ -462,6 +467,44 @@ async def create_voice_youtube_shorts(request: VoiceYouTubeShortsRequest, backgr
             video_id=video_id,
             status="processing",
             message="Voice YouTube Shorts creation started",
+            output_path=output_path
+        )
+        
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@router.post("/create-voice-youtube-long", response_model=VideoResponse)
+async def create_voice_youtube_long(request: VoiceYouTubeLongRequest, background_tasks: BackgroundTasks):
+    """
+    Create YouTube Long format video with voice narration from transcript
+    """
+    try:
+        video_id = str(uuid.uuid4())
+        output_path = str(OUTPUT_DIR / f"{video_id}_voice_long.mp4")
+        
+        # Initialize status tracking
+        update_video_status(video_id, "processing", "Voice YouTube Long creation started", 0)
+        
+        # Add background task for video creation
+        background_tasks.add_task(
+            _create_voice_youtube_long_task,
+            video_id,
+            request.image_paths,
+            request.transcript,
+            output_path,
+            request.video_type,
+            request.duration_per_image,
+            request.fps,
+            request.voice_type,
+            request.language,
+            request.slow_speech,
+            request.max_duration
+        )
+        
+        return VideoResponse(
+            video_id=video_id,
+            status="processing",
+            message="Voice YouTube Long creation started",
             output_path=output_path
         )
         
@@ -518,3 +561,73 @@ async def _combine_videos_task(video_id: str, video_sequence: Dict[str, str], ou
         # Update status to failed
         update_video_status(video_id, "failed", f"Video combination failed: {str(e)}", 0)
         logger.error(f"❌ Video combination failed for {video_id}: {str(e)}")
+
+async def _create_voice_video_task(video_id: str, image_paths: List[str], transcript: str, output_path: str, 
+                                  video_type: str, duration_per_image: float, fps: int, voice_type: str, 
+                                  language: str, slow_speech: bool):
+    """
+    Background task for creating voice video
+    """
+    try:
+        update_video_status(video_id, "processing", "Generating voice audio...", 20)
+        
+        # Create voice video
+        video_service.create_voice_video(
+            image_paths, transcript, output_path, video_type, duration_per_image, 
+            fps, voice_type, language, slow_speech
+        )
+        
+        # Update status to completed
+        update_video_status(video_id, "completed", "Voice video creation completed successfully", 100)
+        
+    except Exception as e:
+        # Update status to failed
+        update_video_status(video_id, "failed", f"Voice video creation failed: {str(e)}", 0)
+        logger.error(f"❌ Voice video creation failed for {video_id}: {str(e)}")
+
+async def _create_voice_youtube_shorts_task(video_id: str, image_paths: List[str], transcript: str, output_path: str,
+                                           video_type: str, duration_per_image: float, fps: int, voice_type: str,
+                                           language: str, slow_speech: bool, max_duration: float):
+    """
+    Background task for creating voice YouTube Shorts
+    """
+    try:
+        update_video_status(video_id, "processing", "Generating voice audio...", 20)
+        
+        # Create voice YouTube Shorts
+        video_service.create_voice_youtube_shorts(
+            image_paths, transcript, output_path, video_type, duration_per_image,
+            fps, voice_type, language, slow_speech, max_duration
+        )
+        
+        # Update status to completed
+        update_video_status(video_id, "completed", "Voice YouTube Shorts creation completed successfully", 100)
+        
+    except Exception as e:
+        # Update status to failed
+        update_video_status(video_id, "failed", f"Voice YouTube Shorts creation failed: {str(e)}", 0)
+        logger.error(f"❌ Voice YouTube Shorts creation failed for {video_id}: {str(e)}")
+
+async def _create_voice_youtube_long_task(video_id: str, image_paths: List[str], transcript: str, output_path: str,
+                                         video_type: str, duration_per_image: float, fps: int, voice_type: str,
+                                         language: str, slow_speech: bool, max_duration: float):
+    """
+    Background task for creating voice YouTube Long
+    """
+    try:
+        update_video_status(video_id, "processing", "Generating voice audio...", 20)
+        
+        # Create voice YouTube Long in a thread pool to avoid blocking the event loop
+        await asyncio.to_thread(
+            video_service.create_voice_youtube_long,
+            image_paths, transcript, output_path, video_type, duration_per_image,
+            fps, voice_type, language, slow_speech, max_duration
+        )
+        
+        # Update status to completed
+        update_video_status(video_id, "completed", "Voice YouTube Long creation completed successfully", 100)
+        
+    except Exception as e:
+        # Update status to failed
+        update_video_status(video_id, "failed", f"Voice YouTube Long creation failed: {str(e)}", 0)
+        logger.error(f"❌ Voice YouTube Long creation failed for {video_id}: {str(e)}")
